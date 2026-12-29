@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Pilots or passengers: the shared folder at a glance</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<style>
+  body { background: #f7f7f5; }
+  main { max-width: 1200px; }
+  .clip { max-width: 36rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .count-card { text-decoration: none; color: inherit; }
+  .count-card:hover .card { border-color: #0d6efd; }
+  .count-card .display-6 { font-weight: 600; }
+  dl.fields dt { color: #555; font-weight: 600; }
+  dl.fields dd { margin-bottom: .6rem; white-space: pre-wrap; }
+  blockquote.question { font-size: 1.15rem; border-left: 4px solid #0d6efd; padding: .5rem 1rem; background: #fff; white-space: pre-wrap; }
+  .filters .btn { margin: 0 .25rem .35rem 0; }
+  table td, table th { vertical-align: top; }
+  .muted-note { color: #666; font-size: .9rem; }
+  img.diagram { max-width: min(100%, 900px); background: #fff; border: 1px solid #ddd; }
+</style>
+</head>
+<body>
+<nav class="navbar navbar-expand bg-white border-bottom mb-3">
+  <div class="container-fluid">
+    <a class="navbar-brand" href="#/">Pilots or passengers</a>
+    <div class="navbar-nav flex-wrap">
+      <a class="nav-link" href="#/corpora">Corpora</a>
+      <a class="nav-link" href="#/runs">Runs</a>
+      <a class="nav-link" href="#/approaches">Approaches</a>
+      <a class="nav-link" href="#/judgements">Judgements</a>
+      <a class="nav-link" href="#/experiments">Experiments</a>
+    </div>
+  </div>
+</nav>
+<main class="container-fluid pb-5">
+  <div id="warnings"></div>
+  <div id="view"><p class="text-muted">Reading the Sheets in the shared folder…</p></div>
+  <p class="muted-note mt-5" id="freshness"></p>
+</main>
+<script src="ids.js"></script>
+<script>
+"use strict";
+const IDS = window.PILOTS_IDS;
+const byPath = new Map(IDS.items.map(i => [i.path, i]));
+const base = p => p.slice(p.lastIndexOf("/") + 1);
+const noExt = n => n.replace(/\.[A-Za-z0-9]+$/, "");
+const D = {};  // the Sheets, read live
+
+// ---------- small helpers ----------
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const enc = encodeURIComponent;
+const short = (s, n = 240) => (s.length > n ? s.slice(0, s.lastIndexOf(" ", n) > 0 ? s.lastIndexOf(" ", n) : n) + " …" : s);
+function linkify(s) {  // escape, then turn bare http(s) addresses into links
+  return esc(s).replace(/https?:\/\/[^\s<>"')\]]+/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+}
+function driveUrl(item) {
+  if (!item) return null;
+  if (item.kind === "folder") return `https://drive.google.com/drive/folders/${item.id}`;
+  if (item.kind === "doc") return `https://docs.google.com/document/d/${item.id}/edit`;
+  if (item.kind === "sheet") return `https://docs.google.com/spreadsheets/d/${item.id}/edit`;
+  return `https://drive.google.com/file/d/${item.id}/view`;
+}
+function ext(item, text, cls = "btn btn-outline-primary btn-sm") {
+  const u = driveUrl(item);
+  return u ? `<a class="${cls}" href="${u}" target="_blank" rel="noopener">${esc(text)}</a>` : "";
+}
+const rootItem = {id: IDS.root, kind: "folder"};
+const find = (pred) => IDS.items.filter(i => pred(i.path, i));
+const runFolder = name => find((p, i) => i.kind === "folder" && p.startsWith("Runs/") && p.split("/").length === 4 && base(p) === name)[0];
+const corpusFolder = name => byPath.get(`Corpora/${name}`);
+const experimentDoc = name => byPath.get(`Experiments/${name}`);
+const approachDoc = name => find((p, i) => i.kind === "doc" && p.startsWith("Approaches/") && base(p).replace(/^[^-]+ - /, "") === name)[0];
+const judgementFile = (exp, name) => find((p, i) => i.kind !== "folder" && p.startsWith(`Judgements/${exp}/`) && noExt(base(p)) === name)[0];
+const publishedFiles = corpus => find((p, i) => p.startsWith(`Corpora/${corpus}/Published answer`));
+
+// ---------- reading the Sheets ----------
+function parseCSV(text) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n") { row.push(cell); rows.push(row); row = []; cell = ""; }
+    else if (c !== "\r") cell += c;
+  }
+  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+async function readSheet(item, label, need) {
+  const r = await fetch(`https://docs.google.com/spreadsheets/d/${item.id}/export?format=csv`);
+  if (!r.ok) throw new Error(`${label}: Google answered ${r.status}`);
+  const rows = parseCSV(await r.text());
+  const head = (rows[1] || []).map(h => h.trim());
+  const missing = need.filter(n => !head.includes(n));
+  const data = rows.slice(2).filter(r => r.some(c => c.trim() !== ""))
+    .map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? "").trim()])));
+  return {label, item, note: (rows[0] || [""])[0], head, rows: data, missing};
+}
+const NEED = {
+  corpora: ["Corpus", "What it is", "Documents", "Words", "Source", "Licence"],
+  questions: ["Question id", "Question", "Kind of task", "Documents"],
+  runs: ["Run", "Date", "Approach", "Corpus", "Question id", "Tool folder", "Report judged in the experiment"],
+  judgements: ["Judgement", "Experiment", "Report judged", "Judging method", "Result"],
+};
+async function load() {
+  const qSheets = find((p, i) => i.kind === "sheet" && /^Corpora\/[^/]+\/Questions - /.test(p));
+  const jobs = [
+    readSheet(byPath.get("Corpora/Corpora index"), "Corpora index", NEED.corpora).then(s => D.corpora = s),
+    readSheet(byPath.get("Runs/Runs register"), "Runs register", NEED.runs).then(s => D.runs = s),
+    readSheet(byPath.get("Judgements/Judgements register"), "Judgements register", NEED.judgements).then(s => D.judgements = s),
+    ...qSheets.map(i => readSheet(i, base(i.path), NEED.questions).then(s => { s.corpus = i.path.split("/")[1]; return s; })),
+  ];
+  const done = await Promise.allSettled(jobs);
+  D.questionSheets = done.slice(3).filter(d => d.status === "fulfilled").map(d => d.value);
+  const warn = done.filter(d => d.status === "rejected").map(d => `Could not read a Sheet: ${esc(d.reason.message)}`);
+  for (const s of [D.corpora, D.runs, D.judgements, ...D.questionSheets].filter(Boolean))
+    if (s.missing.length) warn.push(`${esc(s.label)} has no column named ${s.missing.map(m => `“${esc(m)}”`).join(", ")}, so parts of this page are empty.`);
+  for (const c of (D.corpora?.rows || []))
+    if (!D.questionSheets.some(s => s.corpus === c.Corpus)) warn.push(`The questions of “${esc(c.Corpus)}” are not shown: its Questions Sheet is not yet in this page's list of links.`);
+  document.getElementById("warnings").innerHTML = warn.map(w => `<div class="alert alert-warning py-2">${w}</div>`).join("");
+  D.questions = D.questionSheets.flatMap(s => s.rows.map(r => ({...r, _corpus: s.corpus})));
+  D.runs = D.runs || {rows: []}; D.judgements = D.judgements || {rows: []}; D.corpora = D.corpora || {rows: []};
+  const t = new Date().toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
+  const g = new Date(IDS.generated).toLocaleString("en-GB", {day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit"});
+  document.getElementById("freshness").innerHTML =
+    `The Sheets were read at ${t}, when this page opened; reload it to read them again. The links to folders and files in Drive were last updated on ${esc(g)}: a run, judgement or corpus added since then is listed, but without its link until the next update.`;
+}
+
+// ---------- derived lists, always from the live rows ----------
+const runsOf = pred => D.runs.rows.filter(pred);
+const experimentsOfRun = r => [r["Report judged in the experiment"], r["Report also judged in the experiment"]]
+  .filter(e => e && !/^worked example/i.test(e));
+const judgementsOfRun = name => D.judgements.rows.filter(j => j["Report judged"] === name || j["Second report, where two are compared"] === name);
+function allExperiments() {
+  const names = new Set([...D.judgements.rows.map(j => j.Experiment), ...D.runs.rows.flatMap(experimentsOfRun),
+    ...find((p, i) => i.kind === "doc" && p.startsWith("Experiments/")).map(i => base(i.path))].filter(Boolean));
+  return [...names].sort();
+}
+function allApproaches() {
+  const fromDocs = find((p, i) => i.kind === "doc" && p.startsWith("Approaches/")).map(i => base(i.path).replace(/^[^-]+ - /, ""));
+  return [...new Set([...D.runs.rows.map(r => r.Approach).filter(Boolean), ...fromDocs])].sort();
+}
+
+// ---------- rendering pieces ----------
+const crumbs = parts => `<nav aria-label="breadcrumb"><ol class="breadcrumb">${parts.map(([t, h]) =>
+  h ? `<li class="breadcrumb-item"><a href="${h}">${esc(t)}</a></li>` : `<li class="breadcrumb-item active">${esc(t)}</li>`).join("")}</ol></nav>`;
+const runLink = n => `<a href="#/run/${enc(n)}">${esc(n)}</a>`;
+const expLink = n => `<a href="#/experiment/${enc(n)}">${esc(n)}</a>`;
+const corpusLink = n => `<a href="#/corpus/${enc(n)}">${esc(n)}</a>`;
+const qLink = id => `<a href="#/question/${enc(id)}">${esc(id)}</a>`;
+const apLink = n => `<a href="#/approach/${enc(n)}">${esc(n)}</a>`;
+function table(cols, rows, empty) {
+  if (!rows.length) return `<p class="text-muted">${esc(empty)}</p>`;
+  return `<div class="table-responsive"><table class="table table-sm table-hover bg-white border">
+    <thead class="table-light"><tr>${cols.map(c => `<th class="${c.num ? "num" : ""}">${esc(c.h)}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map(r => `<tr>${cols.map(c => `<td class="${c.num ? "num" : ""}${c.clip ? " clip" : ""}"${c.clip ? ` title="${esc(c.raw ? c.raw(r) : "")}"` : ""}>${c.f(r)}</td>`).join("")}</tr>`).join("")}</tbody>
+  </table></div>`;
+}
+function fields(obj, keys, special = {}) {
+  return `<dl class="fields row">${keys.filter(k => (obj[k] ?? "") !== "").map(k =>
+    `<dt class="col-sm-3">${esc(k)}</dt><dd class="col-sm-9">${special[k] ? special[k](obj[k]) : linkify(obj[k])}</dd>`).join("")}</dl>`;
+}
+function filterButtons(name, values, current) {
+  const btn = (v, label) => `<button type="button" class="btn btn-sm ${v === current ? "btn-primary" : "btn-outline-secondary"}" data-filter="${esc(name)}" data-value="${esc(v)}">${esc(label)}</button>`;
+  return `<div class="filters"><span class="me-2 text-muted">${esc(name)}:</span>${btn("", "All")}${values.map(v => btn(v, v)).join("")}</div>`;
+}
+const runCols = (extra = []) => [
+  {h: "Run", f: r => runLink(r.Run)},
+  {h: "Date", f: r => `<span class="text-nowrap">${esc(r.Date)}</span>`},
+  ...extra,
+  {h: "Approach", f: r => r.Approach ? apLink(r.Approach) : ""},
+  {h: "Tool folder", f: r => esc(r["Tool folder"])},
+  {h: "Report judged in", f: r => experimentsOfRun(r).map(expLink).join("<br>") || `<span class="text-muted">${esc(r["Report judged in the experiment"] || "")}</span>`},
+];
+
+// ---------- views ----------
+const V = {};
+V.home = () => {
+  const png = byPath.get("How the common resources relate.png");
+  const card = (n, what, href) => `<div class="col"><a class="count-card" href="${href}"><div class="card h-100"><div class="card-body">
+    <div class="display-6">${n}</div><div>${what}</div></div></div></a></div>`;
+  const exps = allExperiments();
+  return `<h1 class="h3">The group's shared folder at a glance</h1>
+  <p class="lead">This page shows what is in the Pilots or passengers shared folder on Google Drive: the corpora, the questions set on them, the runs that answered the questions, and the judgements and experiments that compared the runs' reports. It reads the folder's Google Sheets each time it opens, so it shows whatever the Sheets say now.</p>
+  <p>${ext(rootItem, "Open the shared folder in Drive")} ${ext(byPath.get("Pilots or passengers - plan v2"), "Plan v2, with the Definitions of these terms")} ${ext(byPath.get("00 READ FIRST"), "00 READ FIRST")}</p>
+  <div class="row row-cols-2 row-cols-md-5 g-3 my-3">
+    ${card(D.corpora.rows.length, "corpora, the rows of the Corpora index", "#/corpora")}
+    ${card(D.questions.length, "questions, the rows of the corpora's Questions Sheets", "#/corpora")}
+    ${card(D.runs.rows.length, "runs, the rows of the Runs register", "#/runs")}
+    ${card(D.judgements.rows.length, "judgements, the rows of the Judgements register", "#/judgements")}
+    ${card(exps.length, "experiments, run or proposed, named in the registers or with a Doc", "#/experiments")}
+  </div>
+  <p>Start with a corpus: its page lists the questions set on it, each question's page lists the runs that answered it, and each run's page links to the run's folder and to the judgements of its report.</p>
+  ${png ? `<p class="mt-4 mb-1 muted-note">The diagram below is in the shared folder; click it to open it there.</p><a href="${driveUrl(png)}" target="_blank" rel="noopener"><img class="diagram" referrerpolicy="no-referrer" alt="Diagram of how corpora, questions, approaches, runs, reports, judgements and experiments relate" src="https://lh3.googleusercontent.com/d/${png.id}=w1600"></a>` : ""}`;
+};
+V.corpora = () => crumbs([["Home", "#/"], ["Corpora"]]) + `<h1 class="h3">Corpora</h1>
+  <p>One row per corpus in the ${ext(byPath.get("Corpora/Corpora index"), "Corpora index", "")}. Documents and words count the corpus's text files; questions and runs are counted here from the Questions Sheet and the Runs register.</p>` +
+  table([
+    {h: "Corpus", f: r => corpusLink(r.Corpus)},
+    {h: "What it is", f: r => esc(r["What it is"]), clip: true, raw: r => r["What it is"]},
+    {h: "Documents", f: r => esc(r.Documents), num: true},
+    {h: "Words", f: r => esc(r.Words), num: true},
+    {h: "Questions", f: r => D.questions.filter(q => q._corpus === r.Corpus).length, num: true},
+    {h: "Runs", f: r => runsOf(x => x.Corpus === r.Corpus).length, num: true},
+    {h: "Licence", f: r => esc(r.Licence), clip: true, raw: r => r.Licence},
+  ], D.corpora.rows, "The Corpora index has no rows.");
+V.corpus = name => {
+  const c = D.corpora.rows.find(r => r.Corpus === name) || {Corpus: name};
+  const qs = D.questions.filter(q => q._corpus === name);
+  const sheet = D.questionSheets.find(s => s.corpus === name);
+  const pubs = publishedFiles(name);
+  return crumbs([["Home", "#/"], ["Corpora", "#/corpora"], [name]]) + `<h1 class="h3">${esc(name)}</h1>
+  <p>${ext(corpusFolder(name), "Open the corpus folder in Drive")} ${sheet ? ext(sheet.item, "Open its Questions Sheet") : ""} ${pubs.map(p => ext(p, base(p.path))).join(" ")}</p>` +
+  fields(c, ["What it is", "Documents", "Words", "Source", "Licence", "Published", "Published reports or analyses"]) +
+  `<h2 class="h5 mt-4">Questions set on it</h2>` +
+  table([
+    {h: "Question id", f: q => qLink(q["Question id"])},
+    {h: "Question", f: q => esc(short(q.Question))},
+    {h: "Kind of task", f: q => esc(q["Kind of task"])},
+    {h: "Documents", f: q => esc(q.Documents), num: true},
+    {h: "Runs", f: q => runsOf(r => r["Question id"] === q["Question id"]).length, num: true},
+  ], qs, "No question is listed for this corpus.");
+};
+V.question = id => {
+  const q = D.questions.find(x => x["Question id"] === id) || {"Question id": id};
+  const rs = runsOf(r => r["Question id"] === id);
+  const corpus = q._corpus || rs[0]?.Corpus || "";
+  return crumbs([["Home", "#/"], ["Corpora", "#/corpora"], [corpus || "corpus", corpus ? `#/corpus/${enc(corpus)}` : ""], [id]]) +
+  `<h1 class="h3">Question ${esc(id)}</h1>` +
+  (q.Question ? `<blockquote class="question">${esc(q.Question)}</blockquote>` : `<p class="text-muted">This question is not in any Questions Sheet this page can read.</p>`) +
+  fields({...q, Corpus: corpus}, ["Corpus", "Kind of task", "Stand-in", "Documents", "Where it comes from", "Note", "Published report"], {Corpus: corpusLink}) +
+  (q["Document ids"] ? `<details class="mb-3"><summary>The documents it is set on (ids as in the corpus's index.csv)</summary><p class="mt-2">${esc(q["Document ids"])}</p></details>` : "") +
+  `<h2 class="h5 mt-4">Runs that answered it</h2>` +
+  table(runCols([{h: "Set-up", f: r => esc([r["Set-up: tools and versions"], r["Set-up: model"]].filter(Boolean).join("; ")), clip: true, raw: r => r["Set-up: tools and versions"]},
+                 {h: "Minutes", f: r => esc(r.Minutes), num: true}, {h: "Cost, USD", f: r => esc(r["Cost, USD"]), num: true}]),
+        rs, "No run in the Runs register answers this question yet.");
+};
+V.runs = (params) => {
+  const corpus = params.get("corpus") || "", approach = params.get("approach") || "", text = (params.get("q") || "").toLowerCase();
+  const rows = runsOf(r => (!corpus || r.Corpus === corpus) && (!approach || r.Approach === approach) &&
+    (!text || Object.values(r).join(" ").toLowerCase().includes(text)));
+  return crumbs([["Home", "#/"], ["Runs"]]) + `<h1 class="h3">Runs</h1>
+  <p>One row per run in the ${ext(byPath.get("Runs/Runs register"), "Runs register", "")}: one set-up answering one question, once. Showing ${rows.length} of ${D.runs.rows.length} runs.</p>
+  ${filterButtons("Corpus", [...new Set(D.runs.rows.map(r => r.Corpus).filter(Boolean))].sort(), corpus)}
+  ${filterButtons("Approach", [...new Set(D.runs.rows.map(r => r.Approach).filter(Boolean))].sort(), approach)}
+  <input class="form-control form-control-sm my-2" style="max-width:28rem" id="search" placeholder="Search the runs, e.g. a model or a date" value="${esc(params.get("q") || "")}">` +
+  table(runCols([{h: "Corpus", f: r => r.Corpus ? corpusLink(r.Corpus) : ""}, {h: "Question", f: r => r["Question id"] ? qLink(r["Question id"]) : ""}]),
+        rows, "No run matches.");
+};
+V.run = name => {
+  const r = D.runs.rows.find(x => x.Run === name);
+  if (!r) return crumbs([["Home", "#/"], ["Runs", "#/runs"], [name]]) + `<p>The Runs register has no run named “${esc(name)}”.</p>`;
+  const folder = runFolder(name);
+  const keys = D.runs.head.filter(h => h && h !== "Run");
+  return crumbs([["Home", "#/"], ["Runs", "#/runs"], [name]]) + `<h1 class="h3">${esc(name)}</h1>
+  <p>${folder ? ext(folder, "Open the run's folder in Drive") : `<span class="text-muted">The link to this run's folder will appear at the next update of this page's links.</span>`}</p>` +
+  fields(r, keys, {Corpus: corpusLink, "Question id": qLink, Approach: apLink,
+    "Report judged in the experiment": v => /^worked example/i.test(v) ? esc(v) : expLink(v),
+    "Report also judged in the experiment": expLink}) +
+  `<h2 class="h5 mt-4">Judgements of its report</h2>` +
+  table([{h: "Judgement", f: j => `<a href="#/judgement/${enc(j.Judgement)}">${esc(j.Judgement)}</a>`},
+         {h: "Experiment", f: j => expLink(j.Experiment)}, {h: "Judging method", f: j => esc(j["Judging method"])}, {h: "Result", f: j => esc(j.Result)}],
+        judgementsOfRun(name), "No judgement in the Judgements register is of this run's report.");
+};
+V.approaches = () => crumbs([["Home", "#/"], ["Approaches"]]) + `<h1 class="h3">Approaches</h1>
+  <p>The approaches listed here are those with runs in the Runs register or a Doc in the Approaches folder. Every approach, with who is running it, is in the table of approaches in ${ext(byPath.get("Pilots or passengers - plan v2"), "plan v2", "")}, where people sign up to run one.</p>` +
+  table([{h: "Approach", f: a => apLink(a)}, {h: "Its Doc", f: a => ext(approachDoc(a), "Open the Doc", "")},
+         {h: "Runs", f: a => runsOf(r => r.Approach === a).length, num: true}], allApproaches(), "No approach is listed.");
+V.approach = name => crumbs([["Home", "#/"], ["Approaches", "#/approaches"], [name]]) + `<h1 class="h3">${esc(name)}</h1>
+  <p>${ext(approachDoc(name), "Open the approach's Doc")}</p><h2 class="h5 mt-4">Its runs</h2>` +
+  table(runCols([{h: "Corpus", f: r => r.Corpus ? corpusLink(r.Corpus) : ""}, {h: "Question", f: r => r["Question id"] ? qLink(r["Question id"]) : ""}]),
+        runsOf(r => r.Approach === name), "The Runs register has no run of this approach yet.");
+V.experiments = () => {
+  const rows = allExperiments().map(e => ({e, doc: experimentDoc(e), js: D.judgements.rows.filter(j => j.Experiment === e).length,
+    rs: runsOf(r => experimentsOfRun(r).includes(e)).length}));
+  const cols = [{h: "Experiment", f: x => expLink(x.e)}, {h: "Its Doc", f: x => ext(x.doc, "Open the Doc", "")},
+                {h: "Runs judged", f: x => x.rs, num: true}, {h: "Judgements", f: x => x.js, num: true}];
+  return crumbs([["Home", "#/"], ["Experiments"]]) + `<h1 class="h3">Experiments</h1>
+  <p>Each experiment asks one question about approaches and answers it by judging reports. Its Doc in the ${ext(byPath.get("Experiments"), "Experiments folder", "")} says what was run, how the reports were judged and what was found.</p>
+  <h2 class="h5 mt-3">Carried out</h2>` + table(cols, rows.filter(x => !/^Proposed/.test(x.e)), "None yet.") +
+  `<h2 class="h5 mt-3">Proposed</h2>` + table(cols.slice(0, 2), rows.filter(x => /^Proposed/.test(x.e)), "None proposed.");
+};
+V.experiment = name => {
+  const js = D.judgements.rows.filter(j => j.Experiment === name);
+  return crumbs([["Home", "#/"], ["Experiments", "#/experiments"], [name]]) + `<h1 class="h3">${esc(name)}</h1>
+  <p>${ext(experimentDoc(name), "Open the experiment's Doc")} ${ext(byPath.get(`Judgements/${name}`), "Open its judgements folder")}</p>
+  <h2 class="h5 mt-4">Runs whose report it judged</h2>` +
+  table(runCols([{h: "Corpus", f: r => r.Corpus ? corpusLink(r.Corpus) : ""}, {h: "Question", f: r => r["Question id"] ? qLink(r["Question id"]) : ""}]),
+        runsOf(r => experimentsOfRun(r).includes(name)), "The Runs register names no run judged in this experiment.") +
+  `<h2 class="h5 mt-4">Its judgements</h2>` +
+  table([{h: "Judgement", f: j => `<a href="#/judgement/${enc(j.Judgement)}">${esc(j.Judgement)}</a>`},
+         {h: "Judging method", f: j => esc(j["Judging method"])}, {h: "Result", f: j => esc(j.Result)}], js,
+        "The Judgements register has no judgement in this experiment.");
+};
+V.judgements = params => {
+  const exp = params.get("experiment") || "";
+  const rows = D.judgements.rows.filter(j => !exp || j.Experiment === exp);
+  return crumbs([["Home", "#/"], ["Judgements"]]) + `<h1 class="h3">Judgements</h1>
+  <p>One row per judgement in the ${ext(byPath.get("Judgements/Judgements register"), "Judgements register", "")}: one judging method applied once, to one report or to two reports compared. Showing ${rows.length} of ${D.judgements.rows.length}.</p>
+  ${filterButtons("Experiment", [...new Set(D.judgements.rows.map(j => j.Experiment).filter(Boolean))].sort(), exp)}` +
+  table([{h: "Judgement", f: j => `<a href="#/judgement/${enc(j.Judgement)}">${esc(j.Judgement)}</a>`},
+         {h: "Experiment", f: j => expLink(j.Experiment)}, {h: "Judging method", f: j => esc(j["Judging method"])}, {h: "Result", f: j => esc(j.Result)}],
+        rows, "No judgement matches.");
+};
+V.judgement = name => {
+  const j = D.judgements.rows.find(x => x.Judgement === name);
+  if (!j) return crumbs([["Home", "#/"], ["Judgements", "#/judgements"], [name]]) + `<p>The Judgements register has no judgement named “${esc(name)}”.</p>`;
+  const files = D.judgements.head.filter(h => h.startsWith("File") && j[h]).map(h => ext(judgementFile(j.Experiment, j[h]), j[h]));
+  const report = v => {
+    if (D.runs.rows.some(r => r.Run === v)) return runLink(v);
+    const who = v.replace(/^Published answer,?\s*/i, "");  // a published report, as its corpus folder holds it
+    const f = find((p, i) => /^Corpora\/[^/]+\/Published answer/.test(p) && who && base(p).includes(who))[0];
+    return f ? ext(f, v, "") : esc(v);
+  };
+  return crumbs([["Home", "#/"], ["Judgements", "#/judgements"], [name]]) + `<h1 class="h3">${esc(name)}</h1>
+  <p>${files.join(" ") || `<span class="text-muted">The links to this judgement's files will appear at the next update of this page's links.</span>`}</p>` +
+  fields(j, D.judgements.head.filter(h => h && h !== "Judgement" && !h.startsWith("File")),
+    {Experiment: expLink, "Report judged": report, "Second report, where two are compared": report});
+};
+
+// ---------- routing ----------
+function route() {
+  const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
+  const [kind, ...rest] = path.split("/");
+  const arg = decodeURIComponent(rest.join("/"));
+  const params = new URLSearchParams(query || "");
+  const view = {"": V.home, corpora: V.corpora, corpus: V.corpus, question: V.question, runs: V.runs, run: V.run,
+    approaches: V.approaches, approach: V.approach, experiments: V.experiments, experiment: V.experiment,
+    judgements: V.judgements, judgement: V.judgement}[kind] || V.home;
+  const el = document.getElementById("view");
+  el.innerHTML = view(["runs", "judgements"].includes(kind) ? params : arg);
+  window.scrollTo(0, 0);
+  el.querySelectorAll("[data-filter]").forEach(b => b.addEventListener("click", () => {
+    const key = b.dataset.filter.toLowerCase();
+    b.dataset.value ? params.set(key, b.dataset.value) : params.delete(key);
+    location.hash = `#/${kind}?${params}`;
+  }));
+  const s = el.querySelector("#search");
+  if (s) s.addEventListener("change", () => { s.value ? params.set("q", s.value) : params.delete("q"); location.hash = `#/${kind}?${params}`; });
+}
+load().then(() => { addEventListener("hashchange", route); route(); })
+  .catch(e => { document.getElementById("view").innerHTML = `<div class="alert alert-danger">${esc(e.message)}</div>`; });
+</script>
+</body>
+</html>
