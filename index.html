@@ -130,7 +130,7 @@ async function load() {
   const t = new Date().toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
   const g = new Date(IDS.generated).toLocaleString("en-GB", {day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit"});
   document.getElementById("freshness").innerHTML =
-    `The Sheets were read at ${t}, when this page opened; reload it to read them again. The links to folders and files in Drive were last updated on ${esc(g)}: a run, judgement or corpus added since then is listed, but without its link until the next update.`;
+    `The Sheets were read at ${t}, when this page opened; reload it to read them again. The links to folders and files in Drive were last updated on ${esc(g)}. A run or judgement added since then is listed without its link, and a new corpus, or an approach or experiment that has only a Doc, does not appear until the next update.`;
 }
 
 // ---------- derived lists, always from the live rows ----------
