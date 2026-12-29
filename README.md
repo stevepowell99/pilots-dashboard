@@ -39,5 +39,6 @@ Then open `http://localhost:8765`. The page is plain HTML and JavaScript, with B
 
 ## Notes
 
+- An experiment or approach Doc can link to its own page as `#/doc/<the Doc's Drive id>`, which keeps working when the Doc is renamed. Every experiment Doc does so.
 - The page is marked `noindex`, so search engines leave it out; the group gets the link from the list.
 - What each term means (corpus, question, run, judgement, experiment) is defined in plan v2's Definitions section, which the page links to rather than repeating.
