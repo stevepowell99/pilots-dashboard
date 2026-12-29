@@ -359,6 +359,10 @@ function route() {
   const [kind, ...rest] = path.split("/");
   const arg = decodeURIComponent(rest.join("/"));
   const params = new URLSearchParams(query || "");
+  if (kind === "doc") {  // an experiment or approach Doc links here by its Drive id, which survives renaming the Doc
+    const e = allExperiments().find(n => experimentDoc(n)?.id === arg), a = allApproaches().find(n => approachDoc(n)?.id === arg);
+    if (e || a) return location.replace(`#/${e ? "experiment" : "approach"}/${enc(e || a)}`);
+  }
   const view = {"": V.home, corpora: V.corpora, corpus: V.corpus, question: V.question, runs: V.runs, run: V.run,
     approaches: V.approaches, approach: V.approach, experiments: V.experiments, experiment: V.experiment,
     judgements: V.judgements, judgement: V.judgement}[kind] || V.home;
