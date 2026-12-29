@@ -1,5 +1,7 @@
 # Pilots or passengers: the shared folder at a glance
 
+Live at [stevepowell99.github.io/pilots-dashboard](https://stevepowell99.github.io/pilots-dashboard/), published by GitHub Pages from `main` on every push.
+
 A single web page that lets anyone, signed in or not, browse the Pilots or passengers group's shared Google Drive folder: its corpora, the questions set on each, the runs that answered them, and the judgements and experiments that compared the runs' reports.
 
 ## Where the data comes from
@@ -19,12 +21,12 @@ So whatever is added to the folder or its Sheets shows the next time the page is
 `config.js` holds a Google API key, visible there by design, as every key used by a web page is:
 
 - **Where it is:** Google Cloud project `causalmap-docs` (hello@causalmap.app), key "pilots-dashboard browser key, Drive read only, referrer-limited".
-- **What limits it:** it works only for the Drive API, and only from pages at `https://stevepowell99.github.io/pilots-dashboard/` and at `localhost` or `127.0.0.1` on ports 8765 and 8766. Google refuses it from anywhere else. It signs nobody in, so it reads only what is already shared with anyone who has the link.
+- **What limits it:** it works only for the Drive API, and only from pages at `https://stevepowell99.github.io` and at `localhost` or `127.0.0.1` on ports 8765 and 8766. Google refuses it from anywhere else. The address allowed is the whole `stevepowell99.github.io` site, since a browser calling the Drive API from another site reports the site without the page's path. It signs nobody in, so it reads only what is already shared with anyone who has the link.
 - **If the page moves** to another address, add that address to the key's allowed referrers (Google Cloud console, APIs and services, Credentials), or the page cannot list the folder.
 - **If the key is lost or misused**, delete it and make another with the command below, then put its value in `config.js`:
 
 ```
-gcloud services api-keys create --project=causalmap-docs --display-name="pilots-dashboard browser key, Drive read only, referrer-limited" --api-target=service=drive.googleapis.com --allowed-referrers="https://stevepowell99.github.io/pilots-dashboard/*,http://localhost:8765/*,http://localhost:8766/*,http://127.0.0.1:8765/*,http://127.0.0.1:8766/*"
+gcloud services api-keys create --project=causalmap-docs --display-name="pilots-dashboard browser key, Drive read only, referrer-limited" --api-target=service=drive.googleapis.com --allowed-referrers="https://stevepowell99.github.io/*,http://localhost:8765/*,http://localhost:8766/*,http://127.0.0.1:8765/*,http://127.0.0.1:8766/*"
 ```
 
 ## Running it locally
