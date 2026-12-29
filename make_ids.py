@@ -1,7 +1,8 @@
 """Write ids.js: the Drive ids of what the dashboard links to in the Pilots or passengers shared folder, read from Drive (read only).
 
 The Sheets themselves are read live by the page; their CSV loses the links in linked cells, so the page finds each folder,
-Doc and file here by its path. Rerun after runs, judgements, experiments or corpora are added, then commit and push ids.js.
+Doc and file here by its path. Rerun after anything is added that the page finds through Drive (README.md, "Where the data
+comes from"), then commit and push ids.js.
 
 Left out: the .txt documents in each corpus folder, the contents of each run folder (the page links to the folder), and
 Call recordings, which the dashboard does not list.
