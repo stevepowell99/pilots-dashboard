@@ -4,25 +4,28 @@ A single web page that lets anyone, signed in or not, browse the Pilots or passe
 
 ## Where the data comes from
 
-- **The Sheets, read live.** Each time the page opens it reads the Corpora index, every corpus's Questions Sheet, the Runs register and the Judgements register as CSV through Google's export link. Their sharing ("anyone with the link") allows this without signing in. The page does not keep any copy of their rows, so it shows whatever the Sheets say at that moment.
-- **Everything else, through `ids.js`.** The CSV export drops the links in linked cells, so the page finds each folder, Doc and file by its path in `ids.js`, which `make_ids.py` writes from Drive, read only. That includes the Questions Sheets, the approach and experiment Docs, the published-answer files and the diagram's PNG.
+Each time the page opens it reads two things, both live, and it does not keep any copy of either:
 
-So a row added to any of the Sheets shows at once, a new corpus in the Corpora index included. Whatever the page finds through Drive waits for the next run of `make_ids.py`: the links to new folders and files, a new corpus's questions (its Questions Sheet is found through Drive), and an approach or experiment that has only a Doc. The page says when `ids.js` was written.
+- **The folder.** It lists the shared folder through the Drive API, with the browser key in `config.js`. That gives it the Drive id of every folder, Doc, Sheet and file it links to, found by path and name. It leaves out three things:
+  - the documents in each corpus folder;
+  - the inside of each run folder, since the page links to the folder;
+  - `Call recordings`, which the page does not list.
+- **The Sheets.** It reads the Corpora index, every corpus's Questions Sheet (the Sheet named `Questions - <corpus>` in the corpus's folder), the Runs register and the Judgements register as CSV through Google's export link, which their sharing ("anyone with the link") allows without signing in.
 
-The page reads the Sheets' columns by name. If a column it needs is renamed, the page names the missing column at the top rather than showing an empty table.
+So whatever is added to the folder or its Sheets shows the next time the page is opened. The page reads the Sheets' columns by name: if a column it needs is renamed, or a Sheet is missing, the page says so at the top rather than showing an empty table.
 
-## Updating the links
+## The browser key
+
+`config.js` holds a Google API key, visible there by design, as every key used by a web page is:
+
+- **Where it is:** Google Cloud project `causalmap-docs` (hello@causalmap.app), key "pilots-dashboard browser key, Drive read only, referrer-limited".
+- **What limits it:** it works only for the Drive API, and only from pages at `https://stevepowell99.github.io/pilots-dashboard/` and at `localhost` or `127.0.0.1` on ports 8765 and 8766. Google refuses it from anywhere else. It signs nobody in, so it reads only what is already shared with anyone who has the link.
+- **If the page moves** to another address, add that address to the key's allowed referrers (Google Cloud console, APIs and services, Credentials), or the page cannot list the folder.
+- **If the key is lost or misused**, delete it and make another with the command below, then put its value in `config.js`:
 
 ```
-python make_ids.py
+gcloud services api-keys create --project=causalmap-docs --display-name="pilots-dashboard browser key, Drive read only, referrer-limited" --api-target=service=drive.googleapis.com --allowed-referrers="https://stevepowell99.github.io/pilots-dashboard/*,http://localhost:8765/*,http://localhost:8766/*,http://127.0.0.1:8765/*,http://127.0.0.1:8766/*"
 ```
-
-Run it after anything is added that the page finds through Drive (see above). It needs causalmap-google's Google sign-in (`C:/dev/causalmap-google`, `gauth.creds`). Commit and push the new `ids.js`.
-
-`ids.js` leaves out three things:
-- the documents in each corpus folder;
-- the contents of each run folder, since the page links to the folder;
-- `Call recordings`, which the page does not list.
 
 ## Running it locally
 

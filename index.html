@@ -39,14 +39,14 @@
 </nav>
 <main class="container-fluid pb-5">
   <div id="warnings"></div>
-  <div id="view"><p class="text-muted">Reading the Sheets in the shared folder…</p></div>
+  <div id="view"><p class="text-muted">Listing the shared folder…</p></div>
   <p class="muted-note mt-5" id="freshness"></p>
 </main>
-<script src="ids.js"></script>
+<script src="config.js"></script>
 <script>
 "use strict";
-const IDS = window.PILOTS_IDS;
-const byPath = new Map(IDS.items.map(i => [i.path, i]));
+const CONFIG = window.PILOTS_CONFIG;
+let ITEMS = [], byPath = new Map();  // every folder, Doc, Sheet and file the page links to, listed live from Drive
 const base = p => p.slice(p.lastIndexOf("/") + 1);
 const noExt = n => n.replace(/\.[A-Za-z0-9]+$/, "");
 const D = {};  // the Sheets, read live
@@ -69,8 +69,8 @@ function ext(item, text, cls = "btn btn-outline-primary btn-sm") {
   const u = driveUrl(item);
   return u ? `<a class="${cls}" href="${u}" target="_blank" rel="noopener">${esc(text)}</a>` : "";
 }
-const rootItem = {id: IDS.root, kind: "folder"};
-const find = (pred) => IDS.items.filter(i => pred(i.path, i));
+const rootItem = {id: CONFIG.root, kind: "folder"};
+const find = (pred) => ITEMS.filter(i => pred(i.path, i));
 const runFolder = name => find((p, i) => i.kind === "folder" && p.startsWith("Runs/") && p.split("/").length === 4 && base(p) === name)[0];
 const corpusFolder = name => byPath.get(`Corpora/${name}`);
 const experimentDoc = name => byPath.get(`Experiments/${name}`);
@@ -95,6 +95,7 @@ function parseCSV(text) {
   return rows;
 }
 async function readSheet(item, label, need) {
+  if (!item) throw new Error(`${label}: there is no Sheet of that name where this page looks for it in the shared folder`);
   const r = await fetch(`https://docs.google.com/spreadsheets/d/${item.id}/export?format=csv`);
   if (!r.ok) throw new Error(`${label}: Google answered ${r.status}`);
   const rows = parseCSV(await r.text());
@@ -110,7 +111,34 @@ const NEED = {
   runs: ["Run", "Date", "Approach", "Corpus", "Question id", "Tool folder", "Report judged in the experiment"],
   judgements: ["Judgement", "Experiment", "Report judged", "Judging method", "Result"],
 };
+// ---------- listing the shared folder ----------
+const KIND = {"application/vnd.google-apps.folder": "folder", "application/vnd.google-apps.document": "doc",
+              "application/vnd.google-apps.spreadsheet": "sheet"};
+async function children(id) {
+  const out = []; let token = "";
+  do {
+    const params = new URLSearchParams({q: `'${id}' in parents and trashed = false`, fields: "nextPageToken, files(id,name,mimeType)",
+                                        pageSize: "1000", key: CONFIG.driveKey});
+    if (token) params.set("pageToken", token);
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`);
+    if (!r.ok) throw new Error(`Google Drive refused to list the shared folder (${r.status}), so this page cannot find its Sheets and folders.`);
+    const j = await r.json(); out.push(...j.files); token = j.nextPageToken || "";
+  } while (token);
+  return out;
+}
+async function walk(id, path) {  // left out: Call recordings, the corpus documents (.txt), and the inside of each run folder
+  const found = (await children(id)).filter(f => f.name !== "desktop.ini" && !(!path.length && f.name === "Call recordings")
+    && !(path[0] === "Corpora" && path.length === 2 && f.name.endsWith(".txt")));
+  const items = found.map(f => ({path: [...path, f.name].join("/"), id: f.id, kind: KIND[f.mimeType] || "file"}));
+  const deeper = await Promise.all(found.map((f, k) => items[k].kind === "folder" && !(path[0] === "Runs" && path.length === 3)
+    ? walk(f.id, [...path, f.name]) : []));
+  return items.concat(...deeper);
+}
+
 async function load() {
+  ITEMS = await walk(CONFIG.root, []);
+  byPath = new Map(ITEMS.map(i => [i.path, i]));
+  document.querySelector("#view p").textContent = "Reading the Sheets in the shared folder…";
   const qSheets = find((p, i) => i.kind === "sheet" && /^Corpora\/[^/]+\/Questions - /.test(p));
   const jobs = [
     readSheet(byPath.get("Corpora/Corpora index"), "Corpora index", NEED.corpora).then(s => D.corpora = s),
@@ -124,14 +152,13 @@ async function load() {
   for (const s of [D.corpora, D.runs, D.judgements, ...D.questionSheets].filter(Boolean))
     if (s.missing.length) warn.push(`${esc(s.label)} has no column named ${s.missing.map(m => `“${esc(m)}”`).join(", ")}, so parts of this page are empty.`);
   for (const c of (D.corpora?.rows || []))
-    if (!D.questionSheets.some(s => s.corpus === c.Corpus)) warn.push(`The questions of “${esc(c.Corpus)}” are not shown: its Questions Sheet is not yet in this page's list of links.`);
+    if (!D.questionSheets.some(s => s.corpus === c.Corpus)) warn.push(`The questions of “${esc(c.Corpus)}” are not shown: its folder in Corpora has no Sheet named “Questions - ${esc(c.Corpus)}”.`);
   document.getElementById("warnings").innerHTML = warn.map(w => `<div class="alert alert-warning py-2">${w}</div>`).join("");
   D.questions = D.questionSheets.flatMap(s => s.rows.map(r => ({...r, _corpus: s.corpus})));
   D.runs = D.runs || {rows: []}; D.judgements = D.judgements || {rows: []}; D.corpora = D.corpora || {rows: []};
   const t = new Date().toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
-  const g = new Date(IDS.generated).toLocaleString("en-GB", {day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit"});
-  document.getElementById("freshness").innerHTML =
-    `The Sheets were read at ${t}, when this page opened; reload it to read them again. What the page finds through Drive was last updated on ${esc(g)}: rows added to the Sheets since then show here, but their links, a new corpus's questions, and an approach or experiment that has only a Doc wait for the next update.`;
+  document.getElementById("freshness").textContent =
+    `The shared folder and its Sheets were read at ${t}, when this page opened; reload the page to read them again.`;
 }
 
 // ---------- derived lists, always from the live rows ----------
@@ -189,7 +216,7 @@ V.home = () => {
     <div class="display-6">${n}</div><div>${what}</div></div></div></a></div>`;
   const exps = allExperiments();
   return `<h1 class="h3">The group's shared folder at a glance</h1>
-  <p class="lead">This page shows what is in the Pilots or passengers shared folder on Google Drive: the corpora, the questions set on them, the runs that answered the questions, and the judgements and experiments that compared the runs' reports. It reads the folder's Google Sheets each time it opens, so it shows whatever the Sheets say now.</p>
+  <p class="lead">This page shows what is in the Pilots or passengers shared folder on Google Drive: the corpora, the questions set on them, the runs that answered the questions, and the judgements and experiments that compared the runs' reports. It lists the folder and reads its Google Sheets each time it opens, so it shows whatever is there now.</p>
   <p>${ext(rootItem, "Open the shared folder in Drive")} ${ext(byPath.get("Pilots or passengers - plan v2"), "Plan v2, with the Definitions of these terms")} ${ext(byPath.get("00 READ FIRST"), "00 READ FIRST")}</p>
   <div class="row row-cols-2 row-cols-md-5 g-3 my-3">
     ${card(D.corpora.rows.length, "corpora, the rows of the Corpora index", "#/corpora")}
@@ -261,7 +288,7 @@ V.run = name => {
   const folder = runFolder(name);
   const keys = D.runs.head.filter(h => h && h !== "Run");
   return crumbs([["Home", "#/"], ["Runs", "#/runs"], [name]]) + `<h1 class="h3">${esc(name)}</h1>
-  <p>${folder ? ext(folder, "Open the run's folder in Drive") : `<span class="text-muted">The link to this run's folder will appear at the next update of this page's links.</span>`}</p>` +
+  <p>${folder ? ext(folder, "Open the run's folder in Drive") : `<span class="text-muted">The Runs folder has no folder with this run's name, so there is no link to it.</span>`}</p>` +
   fields(r, keys, {Corpus: corpusLink, "Question id": qLink, Approach: apLink,
     "Report judged in the experiment": v => /^worked example/i.test(v) ? esc(v) : expLink(v),
     "Report also judged in the experiment": expLink}) +
@@ -321,7 +348,7 @@ V.judgement = name => {
     return f ? ext(f, v, "") : esc(v);
   };
   return crumbs([["Home", "#/"], ["Judgements", "#/judgements"], [name]]) + `<h1 class="h3">${esc(name)}</h1>
-  <p>${files.join(" ") || `<span class="text-muted">The links to this judgement's files will appear at the next update of this page's links.</span>`}</p>` +
+  <p>${files.join(" ") || `<span class="text-muted">The experiment's folder in Judgements has no files with the names in the register, so there are no links to them.</span>`}</p>` +
   fields(j, D.judgements.head.filter(h => h && h !== "Judgement" && !h.startsWith("File")),
     {Experiment: expLink, "Report judged": report, "Second report, where two are compared": report});
 };
