@@ -31,7 +31,7 @@
     <div class="navbar-nav flex-wrap">
       <a class="nav-link" href="#/corpora">Corpora</a>
       <a class="nav-link" href="#/runs">Runs</a>
-      <a class="nav-link" href="#/approaches">Approaches</a>
+      <a class="nav-link" href="#/strategies">Strategies</a>
       <a class="nav-link" href="#/judgements">Judgements</a>
       <a class="nav-link" href="#/experiments">Experiments</a>
     </div>
@@ -74,7 +74,7 @@ const find = (pred) => ITEMS.filter(i => pred(i.path, i));
 const runFolder = name => find((p, i) => i.kind === "folder" && p.startsWith("Runs/") && p.split("/").length === 4 && base(p) === name)[0];
 const corpusFolder = name => byPath.get(`Corpora/${name}`);
 const experimentDoc = name => byPath.get(`Experiments/${name}`);
-const approachDoc = name => find((p, i) => i.kind === "doc" && p.startsWith("Approaches/") && base(p).replace(/^[^-]+ - /, "") === name)[0];
+const strategyDoc = name => find((p, i) => i.kind === "doc" && p.startsWith("Strategies/") && base(p).replace(/^[^-]+ - /, "") === name)[0];
 const judgementFile = (exp, name) => find((p, i) => i.kind !== "folder" && p.startsWith(`Judgements/${exp}/`) && noExt(base(p)) === name)[0];
 const publishedFiles = corpus => find((p, i) => p.startsWith(`Corpora/${corpus}/Published answer`));
 
@@ -108,7 +108,7 @@ async function readSheet(item, label, need) {
 const NEED = {
   corpora: ["Corpus", "What it is", "Documents", "Words", "Source", "Licence"],
   questions: ["Question id", "Question", "Kind of task", "Documents"],
-  runs: ["Run", "Date", "Approach", "Corpus", "Question id", "Tool folder", "Report judged in the experiment"],
+  runs: ["Run", "Date", "Strategy", "Corpus", "Question id", "Tool folder", "Report judged in the experiment"],
   judgements: ["Judgement", "Experiment", "Report judged", "Judging method", "Result"],
 };
 // ---------- listing the shared folder ----------
@@ -171,9 +171,9 @@ function allExperiments() {
     ...find((p, i) => i.kind === "doc" && p.startsWith("Experiments/")).map(i => base(i.path))].filter(Boolean));
   return [...names].sort();
 }
-function allApproaches() {
-  const fromDocs = find((p, i) => i.kind === "doc" && p.startsWith("Approaches/")).map(i => base(i.path).replace(/^[^-]+ - /, ""));
-  return [...new Set([...D.runs.rows.map(r => r.Approach).filter(Boolean), ...fromDocs])].sort();
+function allStrategies() {
+  const fromDocs = find((p, i) => i.kind === "doc" && p.startsWith("Strategies/")).map(i => base(i.path).replace(/^[^-]+ - /, ""));
+  return [...new Set([...D.runs.rows.map(r => r.Strategy).filter(Boolean), ...fromDocs])].sort();
 }
 
 // ---------- rendering pieces ----------
@@ -183,7 +183,7 @@ const runLink = n => `<a href="#/run/${enc(n)}">${esc(n)}</a>`;
 const expLink = n => `<a href="#/experiment/${enc(n)}">${esc(n)}</a>`;
 const corpusLink = n => `<a href="#/corpus/${enc(n)}">${esc(n)}</a>`;
 const qLink = id => `<a href="#/question/${enc(id)}">${esc(id)}</a>`;
-const apLink = n => `<a href="#/approach/${enc(n)}">${esc(n)}</a>`;
+const apLink = n => `<a href="#/strategy/${enc(n)}">${esc(n)}</a>`;
 function table(cols, rows, empty) {
   if (!rows.length) return `<p class="text-muted">${esc(empty)}</p>`;
   return `<div class="table-responsive"><table class="table table-sm table-hover bg-white border">
@@ -203,7 +203,7 @@ const runCols = (extra = []) => [
   {h: "Run", f: r => runLink(r.Run)},
   {h: "Date", f: r => `<span class="text-nowrap">${esc(r.Date)}</span>`},
   ...extra,
-  {h: "Approach", f: r => r.Approach ? apLink(r.Approach) : ""},
+  {h: "Strategy", f: r => r.Strategy ? apLink(r.Strategy) : ""},
   {h: "Tool folder", f: r => esc(r["Tool folder"])},
   {h: "Report judged in", f: r => experimentsOfRun(r).map(expLink).join("<br>") || `<span class="text-muted">${esc(r["Report judged in the experiment"] || "")}</span>`},
 ];
@@ -226,7 +226,7 @@ V.home = () => {
     ${card(exps.length, "experiments, run or proposed, named in the registers or with a Doc", "#/experiments")}
   </div>
   <p>Start with a corpus: its page lists the questions set on it, each question's page lists the runs that answered it, and each run's page links to the run's folder and to the judgements of its report.</p>
-  ${png ? `<p class="mt-4 mb-1 muted-note">The diagram below is in the shared folder; click it to open it there.</p><a href="${driveUrl(png)}" target="_blank" rel="noopener"><img class="diagram" referrerpolicy="no-referrer" alt="Diagram of how corpora, questions, approaches, runs, reports, judgements and experiments relate" src="https://lh3.googleusercontent.com/d/${png.id}=w1600"></a>` : ""}`;
+  ${png ? `<p class="mt-4 mb-1 muted-note">The diagram below is in the shared folder; click it to open it there.</p><a href="${driveUrl(png)}" target="_blank" rel="noopener"><img class="diagram" referrerpolicy="no-referrer" alt="Diagram of how corpora, questions, strategies, runs, reports, judgements and experiments relate" src="https://lh3.googleusercontent.com/d/${png.id}=w1600"></a>` : ""}`;
 };
 V.corpora = () => crumbs([["Home", "#/"], ["Corpora"]]) + `<h1 class="h3">Corpora</h1>
   <p>One row per corpus in the ${ext(byPath.get("Corpora/Corpora index"), "Corpora index", "")}. Documents and words count the corpus's text files; questions and runs are counted here from the Questions Sheet and the Runs register.</p>` +
@@ -271,13 +271,13 @@ V.question = id => {
         rs, "No run in the Runs register answers this question yet.");
 };
 V.runs = (params) => {
-  const corpus = params.get("corpus") || "", approach = params.get("approach") || "", text = (params.get("q") || "").toLowerCase();
-  const rows = runsOf(r => (!corpus || r.Corpus === corpus) && (!approach || r.Approach === approach) &&
+  const corpus = params.get("corpus") || "", strategy = params.get("strategy") || "", text = (params.get("q") || "").toLowerCase();
+  const rows = runsOf(r => (!corpus || r.Corpus === corpus) && (!strategy || r.Strategy === strategy) &&
     (!text || Object.values(r).join(" ").toLowerCase().includes(text)));
   return crumbs([["Home", "#/"], ["Runs"]]) + `<h1 class="h3">Runs</h1>
   <p>One row per run in the ${ext(byPath.get("Runs/Runs register"), "Runs register", "")}: one set-up answering one question, once. Showing ${rows.length} of ${D.runs.rows.length} runs.</p>
   ${filterButtons("Corpus", [...new Set(D.runs.rows.map(r => r.Corpus).filter(Boolean))].sort(), corpus)}
-  ${filterButtons("Approach", [...new Set(D.runs.rows.map(r => r.Approach).filter(Boolean))].sort(), approach)}
+  ${filterButtons("Strategy", [...new Set(D.runs.rows.map(r => r.Strategy).filter(Boolean))].sort(), strategy)}
   <input class="form-control form-control-sm my-2" style="max-width:28rem" id="search" placeholder="Search the runs, e.g. a model or a date" value="${esc(params.get("q") || "")}">` +
   table(runCols([{h: "Corpus", f: r => r.Corpus ? corpusLink(r.Corpus) : ""}, {h: "Question", f: r => r["Question id"] ? qLink(r["Question id"]) : ""}]),
         rows, "No run matches.");
@@ -289,7 +289,7 @@ V.run = name => {
   const keys = D.runs.head.filter(h => h && h !== "Run");
   return crumbs([["Home", "#/"], ["Runs", "#/runs"], [name]]) + `<h1 class="h3">${esc(name)}</h1>
   <p>${folder ? ext(folder, "Open the run's folder in Drive") : `<span class="text-muted">The Runs folder has no folder with this run's name, so there is no link to it.</span>`}</p>` +
-  fields(r, keys, {Corpus: corpusLink, "Question id": qLink, Approach: apLink,
+  fields(r, keys, {Corpus: corpusLink, "Question id": qLink, Strategy: apLink,
     "Report judged in the experiment": v => /^worked example/i.test(v) ? esc(v) : expLink(v),
     "Report also judged in the experiment": expLink}) +
   `<h2 class="h5 mt-4">Judgements of its report</h2>` +
@@ -297,21 +297,21 @@ V.run = name => {
          {h: "Experiment", f: j => expLink(j.Experiment)}, {h: "Judging method", f: j => esc(j["Judging method"])}, {h: "Result", f: j => esc(j.Result)}],
         judgementsOfRun(name), "No judgement in the Judgements register is of this run's report.");
 };
-V.approaches = () => crumbs([["Home", "#/"], ["Approaches"]]) + `<h1 class="h3">Approaches</h1>
-  <p>The approaches listed here are those with runs in the Runs register or a Doc in the Approaches folder. Every approach, with who is running it, is in the table of approaches in ${ext(byPath.get("Pilots or passengers - plan v2"), "plan v2", "")}, where people sign up to run one.</p>` +
-  table([{h: "Approach", f: a => apLink(a)}, {h: "Its Doc", f: a => ext(approachDoc(a), "Open the Doc", "")},
-         {h: "Runs", f: a => runsOf(r => r.Approach === a).length, num: true}], allApproaches(), "No approach is listed.");
-V.approach = name => crumbs([["Home", "#/"], ["Approaches", "#/approaches"], [name]]) + `<h1 class="h3">${esc(name)}</h1>
-  <p>${ext(approachDoc(name), "Open the approach's Doc")}</p><h2 class="h5 mt-4">Its runs</h2>` +
+V.strategies = () => crumbs([["Home", "#/"], ["Strategies"]]) + `<h1 class="h3">Strategies</h1>
+  <p>The strategies listed here are those with runs in the Runs register or a Doc in the Strategies folder. Every strategy, with who is running it, is in the table of strategies in ${ext(byPath.get("Pilots or passengers - plan v2"), "plan v2", "")}, where people sign up to run one.</p>` +
+  table([{h: "Strategy", f: a => apLink(a)}, {h: "Its Doc", f: a => ext(strategyDoc(a), "Open the Doc", "")},
+         {h: "Runs", f: a => runsOf(r => r.Strategy === a).length, num: true}], allStrategies(), "No strategy is listed.");
+V.strategy = name => crumbs([["Home", "#/"], ["Strategies", "#/strategies"], [name]]) + `<h1 class="h3">${esc(name)}</h1>
+  <p>${ext(strategyDoc(name), "Open the strategy's Doc")}</p><h2 class="h5 mt-4">Its runs</h2>` +
   table(runCols([{h: "Corpus", f: r => r.Corpus ? corpusLink(r.Corpus) : ""}, {h: "Question", f: r => r["Question id"] ? qLink(r["Question id"]) : ""}]),
-        runsOf(r => r.Approach === name), "The Runs register has no run of this approach yet.");
+        runsOf(r => r.Strategy === name), "The Runs register has no run of this strategy yet.");
 V.experiments = () => {
   const rows = allExperiments().map(e => ({e, doc: experimentDoc(e), js: D.judgements.rows.filter(j => j.Experiment === e).length,
     rs: runsOf(r => experimentsOfRun(r).includes(e)).length}));
   const cols = [{h: "Experiment", f: x => expLink(x.e)}, {h: "Its Doc", f: x => ext(x.doc, "Open the Doc", "")},
                 {h: "Runs judged", f: x => x.rs, num: true}, {h: "Judgements", f: x => x.js, num: true}];
   return crumbs([["Home", "#/"], ["Experiments"]]) + `<h1 class="h3">Experiments</h1>
-  <p>Each experiment asks one question about approaches and answers it by judging reports. Its Doc in the ${ext(byPath.get("Experiments"), "Experiments folder", "")} says what was run, how the reports were judged and what was found.</p>
+  <p>Each experiment asks one question about strategies and answers it by judging reports. Its Doc in the ${ext(byPath.get("Experiments"), "Experiments folder", "")} says what was run, how the reports were judged and what was found.</p>
   <h2 class="h5 mt-3">Carried out</h2>` + table(cols, rows.filter(x => !/^Proposed/.test(x.e)), "None yet.") +
   `<h2 class="h5 mt-3">Proposed</h2>` + table(cols.slice(0, 2), rows.filter(x => /^Proposed/.test(x.e)), "None proposed.");
 };
@@ -359,14 +359,14 @@ function route() {
   const [kind, ...rest] = path.split("/");
   const arg = decodeURIComponent(rest.join("/"));
   const params = new URLSearchParams(query || "");
-  if (kind === "doc") {  // an experiment or approach Doc links here by its Drive id, which survives renaming the Doc
-    const e = allExperiments().find(n => experimentDoc(n)?.id === arg), a = allApproaches().find(n => approachDoc(n)?.id === arg);
-    if (e || a) return location.replace(`#/${e ? "experiment" : "approach"}/${enc(e || a)}`);
+  if (kind === "doc") {  // an experiment or strategy Doc links here by its Drive id, which survives renaming the Doc
+    const e = allExperiments().find(n => experimentDoc(n)?.id === arg), a = allStrategies().find(n => strategyDoc(n)?.id === arg);
+    if (e || a) return location.replace(`#/${e ? "experiment" : "strategy"}/${enc(e || a)}`);
   }
   const view = {"": V.home, corpora: V.corpora, corpus: V.corpus, question: V.question, runs: V.runs, run: V.run,
-    approaches: V.approaches, approach: V.approach, experiments: V.experiments, experiment: V.experiment,
+    strategies: V.strategies, strategy: V.strategy, experiments: V.experiments, experiment: V.experiment,
     judgements: V.judgements, judgement: V.judgement}[kind] || V.home;
-  const section = {corpus: "corpora", question: "corpora", run: "runs", approach: "approaches", experiment: "experiments", judgement: "judgements"}[kind] || kind;
+  const section = {corpus: "corpora", question: "corpora", run: "runs", strategy: "strategies", experiment: "experiments", judgement: "judgements"}[kind] || kind;
   document.querySelectorAll(".navbar-nav .nav-link").forEach(a => {
     const on = a.getAttribute("href") === `#/${section}`;
     a.classList.toggle("active", on);
